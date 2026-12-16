@@ -6,19 +6,17 @@ package logger
 
 import (
 	"context"
-	"io"
-	"net/http"
+	"log/slog"
 	"os"
-	"runtime"
 	"time"
 
-	"github.com/go-logr/zerologr"
+	"github.com/ansel1/console-slog"
+	"github.com/go-logr/logr"
 	"github.com/go-pogo/buildinfo"
 	"github.com/go-pogo/healthcheck"
 	"github.com/go-pogo/healthcheck/healthclient"
 	"github.com/go-pogo/serv"
 	"github.com/go-pogo/serv/accesslog"
-	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
 )
 
@@ -36,8 +34,8 @@ type OTELLoggerSetter interface {
 }
 
 type Config struct {
-	Level         zerolog.Level `env:"LOG_LEVEL" default:"warn" description:"Valid levels are: debug, info, warn, error, fatal, panic"`
-	WithTimestamp bool          `env:"LOG_TIMESTAMP" default:"true" description:"Starts the log's line with a timestamp when true"`
+	Level         slog.Level `env:"LOG_LEVEL" default:"warn" description:"Valid levels are: debug, info, warn, error, fatal, panic"`
+	WithTimestamp bool       `env:"LOG_TIMESTAMP" default:"true" description:"Starts the log's line with a timestamp when true"`
 }
 
 var (
@@ -51,28 +49,52 @@ var (
 	_ healthclient.Logger = (*Logger)(nil)
 )
 
-// Logger wraps a [zerolog.Logger] and implements several log interfaces.
-type Logger struct{ zerolog.Logger }
+// use aliases te resolve type naming conflicts
+// when embedding these in Logger
+type servLogger = serv.Logger
+type accesslogLogger = accesslog.Logger
+type healthcheckLogger = healthcheck.Logger
+type healthclientLogger = healthclient.Logger
+
+// Logger uses [slog.Logger] and implements several logging interfaces.
+type Logger struct {
+	*slog.Logger
+
+	servLogger
+	accesslogLogger
+	healthcheckLogger
+	healthclientLogger
+}
 
 // NewProductionLogger returns a production ready [Logger].
 func NewProductionLogger(conf Config) *Logger {
-	return newLogger(os.Stdout, conf)
+	return newLogger(conf, slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: conf.Level,
+	}))
 }
 
 // NewDevelopmentLogger returns a [Logger] configured for development
 // environments.
 func NewDevelopmentLogger(conf Config) *Logger {
-	out := zerolog.NewConsoleWriter()
-	out.TimeFormat = time.StampMilli
-	return newLogger(out, conf)
+	return newLogger(conf, console.NewHandler(os.Stdout, &console.HandlerOptions{
+		Level:      conf.Level,
+		TimeFormat: time.StampMilli,
+	}))
 }
 
-func newLogger(out io.Writer, conf Config) *Logger {
-	log := zerolog.New(out).Level(conf.Level)
-	if conf.WithTimestamp {
-		log = log.With().Timestamp().Logger()
+func newLogger(conf Config, handler slog.Handler) *Logger {
+	if !conf.WithTimestamp {
+		handler = &noTime{handler}
 	}
-	return &Logger{log}
+
+	logger := slog.New(handler)
+	return &Logger{
+		Logger:             logger,
+		servLogger:         serv.NewLogger(logger),
+		accesslogLogger:    accesslog.NewLogger(logger),
+		healthcheckLogger:  healthcheck.NewLogger(logger),
+		healthclientLogger: healthclient.NewLogger(logger),
+	}
 }
 
 // LogBuildInfo is part of the [BuildInfoLogger] interface.
@@ -81,23 +103,7 @@ func (l *Logger) LogBuildInfo(bld *buildinfo.BuildInfo) {
 		return
 	}
 
-	log := l.Info()
-	if bld.Version != "" {
-		log.Str("version", bld.Version)
-	}
-	if bld.Revision != "" {
-		log.Str("vcs_revision", bld.Revision)
-	}
-	if !bld.Time.IsZero() {
-		log.Time("vcs_time", bld.Time)
-	}
-
-	if bld.GoVersion != "" {
-		log.Str("go_version", bld.GoVersion)
-	} else {
-		log.Str("go_version", runtime.Version())
-	}
-	log.Msg("buildinfo")
+	l.LogAttrs(context.Background(), slog.LevelInfo, "buildinfo", bld.LogValue().Group()...)
 }
 
 // LogBuildInfoModules is part of the [BuildInfoLogger] interface.
@@ -108,122 +114,29 @@ func (l *Logger) LogBuildInfoModules(bld *buildinfo.BuildInfo, modules ...string
 
 	for _, name := range modules {
 		if mod := bld.Module(name); mod != nil {
-			l.Info().
-				Str("path", mod.Path).
-				Str("version", mod.Version).
-				Str("checksum", mod.Sum).
-				Msg("module")
+			l.Info("module",
+				slog.String("path", mod.Path),
+				slog.String("version", mod.Version),
+				slog.String("checksum", mod.Sum),
+			)
 		}
 	}
 }
 
 // LogRegisterRoute is part of the [RegisterRouteLogger] interface.
 func (l *Logger) LogRegisterRoute(route serv.Route) {
-	l.Debug().
-		Str("name", route.Name).
-		Str("method", route.Method).
-		Str("pattern", route.Pattern).
-		Msg("register route")
-}
-
-// LogServerStart is part of the [serv.Logger] interface.
-func (l *Logger) LogServerStart(name, addr string) {
-	l.Info().
-		Str("name", name).
-		Str("addr", addr).
-		Msg("server starting")
-}
-
-// LogServerStartTLS is part of the [serv.Logger] interface.
-func (l *Logger) LogServerStartTLS(name, addr, certFile, keyFile string) {
-	l.Info().
-		Str("name", name).
-		Str("addr", addr).
-		Str("cert_file", certFile).
-		Str("key_file", keyFile).
-		Msg("server starting")
-}
-
-// LogServerShutdown is part of the [serv.Logger] interface.
-func (l *Logger) LogServerShutdown(name string) {
-	l.Info().
-		Str("name", name).
-		Msg("server shutting down")
-}
-
-// LogServerClose is part of the [serv.Logger] interface.
-func (l *Logger) LogServerClose(name string) {
-	l.Info().
-		Str("name", name).
-		Msg("server closing")
-}
-
-// LogAccess is part of the [accesslog.Logger] interface. Default log level is
-// [zerolog.InfoLevel]. Every status code indicating an error is logged as
-// [zerolog.WarnLevel]. All remaining requests to the [HealthCheckRoute] are
-// logged as [zerolog.DebugLevel]
-func (l *Logger) LogAccess(_ context.Context, det accesslog.Details, req *http.Request) {
-	lvl := zerolog.InfoLevel
-	if det.StatusCode >= 400 {
-		lvl = zerolog.WarnLevel
-	} else if det.HandlerName == "healthcheck" {
-		lvl = zerolog.DebugLevel
-	}
-
-	event := l.WithLevel(lvl).
-		Str("server", det.ServerName).
-		Str("handler", det.HandlerName)
-
-	if det.RequestID != "" {
-		event.Str("request_id", det.RequestID)
-	}
-
-	event.Str("user_agent", det.UserAgent).
-		Str("remote_addr", accesslog.RemoteAddr(req)).
-		Str("method", req.Method).
-		Str("request_uri", accesslog.RequestURI(req)).
-		Int("status_code", det.StatusCode).
-		Int64("request_count", det.RequestCount).
-		Int64("bytes_written", det.BytesWritten).
-		Dur("duration", det.Duration).
-		Msg(accesslog.Message)
-}
-
-// LogHealthChanged is part of the [healthcheck.Logger] interface.
-func (l *Logger) LogHealthChanged(status, oldStatus healthcheck.Status, details map[string]healthcheck.Status) {
-	l.Info().
-		Stringer("status", status).
-		Stringer("old_status", oldStatus).
-		Msg("health changed")
-
-	for name, stat := range details {
-		l.Debug().
-			Str("name", name).
-			Stringer("status", stat).
-			Msg("health")
-	}
-}
-
-// LogHealthChecked is part of the [healthclient.Logger] interface.
-func (l *Logger) LogHealthChecked(stat healthcheck.Status) {
-	l.Info().
-		Stringer("status", stat).
-		Msg("health checked")
-}
-
-// LogHealthCheckFailed is part of the [healthclient.Logger] interface.
-func (l *Logger) LogHealthCheckFailed(stat healthcheck.Status, err error) {
-	l.Err(err).
-		Stringer("status", stat).
-		Msg("health check failed")
+	l.Debug("register route",
+		slog.String("name", route.Name),
+		slog.String("method", route.Method),
+		slog.String("pattern", route.Pattern),
+	)
 }
 
 // SetOTELLogger is part of the [OTELLoggerSetter] interface.
 func (l *Logger) SetOTELLogger() {
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		l.Err(err).Msg("otel error")
+		l.Error("otel error", slog.Any("error", err))
 	}))
 
-	zl := l.Level(zerolog.DebugLevel)
-	otel.SetLogger(zerologr.New(&zl))
+	otel.SetLogger(logr.FromSlogHandler(l.Handler()))
 }
