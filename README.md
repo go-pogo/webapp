@@ -2,7 +2,6 @@ webapp
 ======
 [![Latest release][latest-release-img]][latest-release-url]
 [![Build status][build-status-img]][build-status-url]
-[![Go Report Card][report-img]][report-url]
 [![Documentation][doc-img]][doc-url]
 
 [latest-release-img]: https://img.shields.io/github/release/go-pogo/webapp.svg?label=latest
@@ -13,16 +12,12 @@ webapp
 
 [build-status-url]: https://github.com/go-pogo/webapp/actions/workflows/test.yml
 
-[report-img]: https://goreportcard.com/badge/github.com/go-pogo/webapp
-
-[report-url]: https://goreportcard.com/report/github.com/go-pogo/webapp
-
 [doc-img]: https://godoc.org/github.com/go-pogo/webapp?status.svg
 
 [doc-url]: https://pkg.go.dev/github.com/go-pogo/webapp
 
 
-Package `webapp` is an opinionated foundation for server based applications. It uses `zerolog` for logging, 
+Package `webapp` is an opinionated foundation for server based applications. It uses `slog` for logging, 
 OpenTelemetry for collecting metrics and traces.
 
 
