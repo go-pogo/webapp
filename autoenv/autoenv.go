@@ -67,8 +67,12 @@ func (l *Loader) PrefixDir(path string) string {
 	return filepath.Join(l.Dir, path)
 }
 
+func (l *Loader) Reader() *dotenv.Reader {
+	return dotenv.Read(l.Dir, l.env)
+}
+
 func (l *Loader) Load() error {
-	reader := dotenv.Read(l.Dir, l.env)
+	reader := l.Reader()
 	defer func() { _ = reader.Close() }()
 
 	environ, err := reader.Environ()
