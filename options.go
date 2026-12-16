@@ -12,6 +12,7 @@ import (
 	"github.com/go-pogo/healthcheck"
 	"github.com/go-pogo/serv"
 	"github.com/go-pogo/serv/accesslog"
+	"github.com/go-pogo/serv/middleware"
 	"github.com/go-pogo/serv/response"
 	"github.com/go-pogo/telemetry"
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
@@ -34,10 +35,11 @@ type ServerConfig struct {
 type Option func(base *Base, config *config) error
 
 type config struct {
-	name     string
-	server   ServerConfig
-	servOpts []serv.Option
-	logger   Logger
+	name       string
+	server     ServerConfig
+	servOpts   []serv.Option
+	middleware middleware.Middleware
+	logger     Logger
 }
 
 func WithName(name string) Option {
@@ -140,6 +142,16 @@ func (c *config) withServerOpts(opts ...serv.Option) {
 		c.servOpts = make([]serv.Option, 0, len(opts))
 	}
 	c.servOpts = append(c.servOpts, opts...)
+}
+
+func WithServerMiddleware(wrappers ...middleware.Wrapper) Option {
+	return func(_ *Base, config *config) error {
+		if config.middleware == nil {
+			config.middleware = make(middleware.Middleware, 0, len(wrappers))
+		}
+		config.middleware = append(config.middleware, wrappers...)
+		return nil
+	}
 }
 
 func WithHealthChecker(opts ...healthcheck.Option) Option {

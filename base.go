@@ -53,19 +53,12 @@ func New(opts ...Option) (*Base, error) {
 
 	// apply options
 	var conf config
-	var err error
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		err = errors.Append(err, opt(base, &conf))
-	}
-	if err != nil {
-		return nil, errors.Wrap(err, ErrApplyOptions)
+	if err := base.apply(&conf, opts); err != nil {
+		return nil, err
 	}
 
 	// setup server
-	if err = base.server.With(
+	if err := base.server.With(
 		conf.server.Port,
 		serv.WithLogger(conf.servLogger()),
 		serv.WithTLSConfig(easytls.DefaultTLSConfig(), conf.server.TLS),
@@ -76,6 +69,9 @@ func New(opts ...Option) (*Base, error) {
 
 	// wrap router
 	var handler http.Handler = base.router
+	if conf.middleware != nil {
+		handler = conf.middleware.Wrap(handler)
+	}
 	if conf.server.AccessLog {
 		handler = accesslog.NewHandler(handler, conf.accessLogger())
 	}
@@ -90,6 +86,17 @@ func New(opts ...Option) (*Base, error) {
 
 	base.server.Handler = handler
 	return base, nil
+}
+
+func (base *Base) apply(conf *config, opts []Option) error {
+	var err error
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		err = errors.Append(err, opt(base, conf))
+	}
+	return errors.Wrap(err, ErrApplyOptions)
 }
 
 func (base *Base) BuildInfo() *buildinfo.BuildInfo { return base.build }
