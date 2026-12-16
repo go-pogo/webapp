@@ -34,7 +34,7 @@ type OTELLoggerSetter interface {
 }
 
 type Config struct {
-	Level         slog.Level `env:"LOG_LEVEL" default:"warn" description:"Valid levels are: debug, info, warn, error, fatal, panic"`
+	Level         slog.Level `env:"LOG_LEVEL" default:"WARN" description:"See slog.Level for valid values"`
 	WithTimestamp bool       `env:"LOG_TIMESTAMP" default:"true" description:"Starts the log's line with a timestamp when true"`
 }
 
